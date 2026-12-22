@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: springboot-app
-          image: DOCKERHUB_USERNAME/springboot-k8s-demo:IMAGE_TAG
+          image:  asar9916/springboot-k8s-demo:IMAGE_TAG
           imagePullPolicy: Always
           ports:
             - name: http
