@@ -1,7 +1,7 @@
 pipeline {
     agent any
     environment {
-        IMAGE_NAME = 'DOCKERHUB_USERNAME/springboot-k8s-demo'
+        IMAGE_NAME = 'asar9916/springboot-k8s-demo'
         K8S_NAMESPACE = 'demo'
     }
     stages {
