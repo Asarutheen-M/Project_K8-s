@@ -3,6 +3,7 @@ pipeline {
     environment {
         IMAGE_NAME = 'asar9916/springboot-k8s-demo'
         K8S_NAMESPACE = 'demo'
+        KUBECONFIG = '/var/lib/jenkins/.kube/config'
     }
     stages {
         stage('Checkout') {
