@@ -1,34 +1,45 @@
-# Spring Boot + Jenkins + Docker + K3s + Prometheus/Grafana
+# Spring Boot + Jenkins + Docker + Kubernetes (K8s) + Prometheus/Grafana
 
-A classroom-ready end-to-end CI/CD demonstration. It builds a small Spring Boot REST API, creates a Docker image, pushes it to Docker Hub, deploys two replicas to K3s, and exposes Prometheus metrics for monitoring.
+A classroom-ready end-to-end CI/CD project. It builds a Spring Boot REST API, creates a Docker image, pushes it to Docker Hub, deploys two replicas to a Kubernetes cluster, and monitors application metrics using Prometheus and Grafana.
 
-> Training lab only. A single EC2 instance running Jenkins, K3s and monitoring is not production high availability. Two Kubernetes replicas on one node do not provide node-level fault tolerance.
+> **Training lab:** A single-node Kubernetes cluster is suitable for learning. Two replicas on one node do not provide node-level high availability. For production, use a multi-node cluster with appropriate security and availability configurations.
 
 ## Architecture
 
 ```text
-Developer --git push--> GitHub repository
-                           |
-                     webhook / Poll SCM
-                           v
-                    Jenkins on EC2
-                 checkout -> Maven test
-                   -> Docker build
-                   -> Docker push
-                           |
-                           v
-                       Docker Hub
-                           |
-                     K3s pulls image
-                           v
-                 Kubernetes on same EC2
-                 Deployment: 2 replicas
-                           |
-                  NodePort Service :30080
-                           |
-                    Student browser
+Developer
+   |
+   | git push
+   v
+GitHub Repository
+   |
+   | Webhook / Poll SCM
+   v
+Jenkins on AWS EC2
+   |
+   | 1. Checkout source code
+   | 2. Maven build and test
+   | 3. Docker image build
+   | 4. Docker image push
+   v
+Docker Hub
+   |
+   | Kubernetes pulls image
+   v
+Kubernetes Cluster on AWS EC2
+   |
+   | Deployment
+   |    ├── Spring Boot Pod 1
+   |    └── Spring Boot Pod 2
+   |
+   v
+NodePort Service :30080
+   |
+   v
+Student Browser
 
-Monitoring namespace: Prometheus + Grafana
+Monitoring:
+Prometheus + Grafana
 Spring Boot metrics: /actuator/prometheus
 ```
 
@@ -36,10 +47,14 @@ Spring Boot metrics: /actuator/prometheus
 
 ```text
 .
-├── src/                         # Spring Boot source and test
-├── k8s/                         # Namespace, Deployment, Service
+├── src/                         # Spring Boot source and tests
+├── k8s/                         # Kubernetes YAML manifests
+│   ├── namespace.yaml
+│   ├── deployment.yaml
+│   ├── service.yaml
+│   └── servicemonitor.yaml
 ├── monitoring/                  # Prometheus Helm values
-├── scripts/                     # K3s and monitoring installers
+├── scripts/                     # Setup and monitoring scripts
 ├── Dockerfile
 ├── Jenkinsfile
 └── pom.xml
@@ -47,50 +62,75 @@ Spring Boot metrics: /actuator/prometheus
 
 ## Prerequisites
 
-- Ubuntu EC2 instance. For a combined teaching lab, 8 GiB RAM is a practical starting point; more is better.
-- Java 17 and Maven for local build (Jenkins agent must also have Java 17 and Maven).
-- Docker Engine and Jenkins installed.
-- K3s and kubectl installed on the EC2 host.
-- Helm 3 installed for the monitoring stack.
-- A Docker Hub account and a public repository named `springboot-k8s-demo`.
+- Ubuntu AWS EC2 instance or suitable Kubernetes worker/control-plane infrastructure.
+- A working Kubernetes cluster.
+- `kubectl` configured to access the cluster.
+- Java 17 and Maven.
+- Docker Engine.
+- Jenkins.
+- Helm 3 for installing the monitoring stack.
+- Docker Hub account and a public repository named `springboot-k8s-demo`.
 
-AWS Free Tier eligibility and charges depend on account age, region, instance type, storage and current offer. Monitor costs; do not assume this entire stack is free.
+For a combined classroom lab, 8 GiB RAM is a practical starting point; more is recommended when running Jenkins, Kubernetes and monitoring together.
 
-## 1. Create your Docker Hub repository
+AWS charges depend on your instance, storage, region and account eligibility. Monitor costs.
 
-Create a public repository named `springboot-k8s-demo` in Docker Hub.
+## 1. Create Docker Hub repository
+
+Create a public Docker Hub repository:
+
+```text
+springboot-k8s-demo
+```
 
 In Jenkins, create a credential:
+
 - Kind: Username with password
 - ID: `dockerhub-creds`
-- Username: your Docker Hub username
+- Username: Your Docker Hub username
 - Password: Docker Hub access token
 
-## 2. Configure the Jenkinsfile
+## 2. Configure Jenkinsfile
 
-Edit `Jenkinsfile` and replace `DOCKERHUB_USERNAME` in the `IMAGE_NAME` environment variable with your Docker Hub username, for example:
+Edit `Jenkinsfile` and replace the placeholder with your Docker Hub username:
 
 ```groovy
 IMAGE_NAME = 'mydockeruser/springboot-k8s-demo'
 ```
 
-The Jenkins agent needs:
-- `java -version` showing Java 17
-- `mvn -version`
-- `docker --version`
-- `kubectl get nodes` working as the Jenkins user
+The Jenkins agent must have:
 
-Do not expose Docker Hub passwords in the Jenkinsfile or Git repository.
+```bash
+java -version
+mvn -version
+docker --version
+kubectl version --client
+kubectl get nodes
+```
 
-### Jenkins-to-K3s access
+Do not store Docker Hub passwords in your GitHub repository.
 
-Configure kubeconfig for the Jenkins user using a least-privilege Kubernetes service account/RBAC setup appropriate for your lab. For a disposable single-user classroom lab, an administrator may temporarily provide a kubeconfig, but this grants broad cluster access. Protect it as a Jenkins secret file credential and do not commit it to GitHub.
+### Jenkins-to-Kubernetes access
 
-## 3. Clone and test on EC2
+Configure Kubernetes access for the Jenkins user or agent.
+
+Recommended approach:
+
+- Create a Kubernetes service account.
+- Configure appropriate RBAC permissions.
+- Store its kubeconfig securely in Jenkins credentials.
+- Make the kubeconfig available to the pipeline.
+- Never commit kubeconfig files or cluster credentials to GitHub.
+
+For a classroom lab, an administrator kubeconfig may be used temporarily, but it provides broad cluster permissions and should not be used as a production solution.
+
+## 3. Clone and test the application
 
 ```bash
 git clone https://github.com/YOUR_GITHUB_USERNAME/springboot-k8s-cicd-demo.git
+
 cd springboot-k8s-cicd-demo
+
 mvn clean verify
 ```
 
@@ -100,7 +140,7 @@ Run locally:
 java -jar target/springboot-k8s-demo.jar
 ```
 
-In another terminal:
+Test the application:
 
 ```bash
 curl http://localhost:8080/
@@ -109,62 +149,98 @@ curl http://localhost:8080/actuator/health
 curl http://localhost:8080/actuator/prometheus
 ```
 
-Stop the local app before using the Kubernetes NodePort demonstration if needed.
+## 4. Verify Kubernetes cluster
 
-## 4. Install K3s (if not already installed)
-
-```bash
-chmod +x scripts/install-k3s.sh
-./scripts/install-k3s.sh
-```
-
-After installation:
+Make sure your Kubernetes cluster is already installed and configured.
 
 ```bash
+kubectl cluster-info
 kubectl get nodes
+kubectl get namespaces
 kubectl get pods -A
 ```
 
-The script configures kubeconfig for the default Ubuntu account. If your EC2 login user differs, adjust the username and home directory in the script.
+All required nodes should be in the `Ready` state.
+
+**Important:** This project does not install a Kubernetes distribution. You must provision your Kubernetes cluster separately, using your chosen setup such as kubeadm or a managed Kubernetes service.
 
 ## 5. Install Prometheus and Grafana
 
-Install Helm 3 first, then:
+Make sure Helm 3 is installed.
+
+Run:
 
 ```bash
-chmod +x scripts/install-monitoring.sh
-./scripts/install-monitoring.sh
+kubectl create namespace monitoring
+
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+
+helm repo update
 ```
 
-Check:
+Install the monitoring stack:
+
+```bash
+helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+  --namespace monitoring \
+  -f monitoring/prometheus-values.yaml
+```
+
+Verify:
 
 ```bash
 kubectl get pods -n monitoring
 kubectl get svc -n monitoring
 ```
 
-## 6. Run the pipeline
+## 6. Run Jenkins CI/CD pipeline
 
-1. Push this repository to GitHub.
+1. Push the project to GitHub.
 2. Create a Jenkins Pipeline job.
-3. Select Pipeline script from SCM.
-4. SCM: Git; enter your repository URL; branch: `*/main`; script path: `Jenkinsfile`.
-5. Add the Jenkins credential `dockerhub-creds`.
-6. Edit `IMAGE_NAME` in the Jenkinsfile to your Docker Hub username.
-7. Ensure the Jenkins agent can run Docker and kubectl.
-8. Build the job.
+3. Select **Pipeline script from SCM**.
+4. Select Git as SCM.
+5. Enter your GitHub repository URL.
+6. Set branch to `*/main`.
+7. Set script path to `Jenkinsfile`.
+8. Configure the Jenkins credential `dockerhub-creds`.
+9. Update the Docker Hub username in the Jenkinsfile.
+10. Ensure Jenkins can access Docker and Kubernetes.
+11. Run the Jenkins job.
 
-The pipeline builds/tests, creates and pushes the versioned image, applies the Kubernetes manifests and waits for rollout.
+The pipeline performs:
 
-## 7. Verify deployment
+```text
+GitHub Checkout
+       |
+       v
+Maven Build and Test
+       |
+       v
+Docker Image Build
+       |
+       v
+Docker Hub Push
+       |
+       v
+Kubernetes Deployment
+       |
+       v
+Application Running
+```
+
+## 7. Verify Kubernetes deployment
 
 ```bash
+kubectl get namespaces
+
 kubectl get all -n demo
+
 kubectl get pods -n demo -o wide
+
 kubectl rollout status deployment/springboot-app -n demo
 ```
 
-Open:
+Access the application:
 
 ```text
 http://EC2_PUBLIC_IP:30080/
@@ -172,90 +248,162 @@ http://EC2_PUBLIC_IP:30080/api/hello
 http://EC2_PUBLIC_IP:30080/actuator/health
 ```
 
-Allow inbound TCP 30080 in the EC2 security group only from your own/student public IP ranges. Do not expose Jenkins port 8080 or Grafana publicly without authentication and network restrictions.
+Allow inbound TCP port `30080` in the EC2 security group only from your permitted student or administrator IP ranges.
 
-## 8. Verify self-healing
+Do not expose Jenkins or Grafana publicly without appropriate authentication and network restrictions.
+
+## 8. Demonstrate Kubernetes self-healing
+
+Check the Pods:
 
 ```bash
 kubectl get pods -n demo
+```
+
+Delete one Pod:
+
+```bash
 kubectl delete pod -n demo -l app=springboot-app
+```
+
+Watch Kubernetes recreate the Pod:
+
+```bash
 kubectl get pods -n demo -w
 ```
 
-Explain that the Deployment controller creates replacement Pods to maintain the desired replica count. Both replicas are on the same EC2 node in this lab.
+Explain to students:
 
-## 9. View Grafana securely
+- Deployment maintains the desired replica count.
+- If a Pod fails or is deleted, Kubernetes creates a replacement.
+- The Service provides a stable endpoint for accessing the application.
+- The readiness and liveness probes help Kubernetes monitor application health.
 
-Use an SSH tunnel from your laptop:
+## 9. Access Grafana securely
+
+Create an SSH tunnel from your laptop:
 
 ```bash
 ssh -i YOUR_KEY.pem -L 3000:127.0.0.1:3000 ubuntu@EC2_PUBLIC_IP
 ```
 
-On EC2, run:
+On the machine where you run `kubectl`, execute:
 
 ```bash
 kubectl port-forward -n monitoring svc/monitoring-grafana 3000:80 --address 127.0.0.1
 ```
 
-Open `http://localhost:3000`. Retrieve the initial admin password from the chart secret:
+Open:
 
-```bash
-kubectl get secret -n monitoring monitoring-grafana   -o jsonpath='{.data.admin-password}' | base64 -d; echo
+```text
+http://localhost:3000
 ```
 
-Default username is usually `admin`. Change the password after first login.
+Get the Grafana admin password:
 
-## 10. Optional: register the Spring Boot ServiceMonitor
+```bash
+kubectl get secret -n monitoring monitoring-grafana \
+  -o jsonpath='{.data.admin-password}' | base64 -d; echo
+```
 
-The included `ServiceMonitor` requires Prometheus Operator (installed by kube-prometheus-stack) and a matching release label. Apply it after the app is deployed:
+The default username is usually:
+
+```text
+admin
+```
+
+Change the password after your first login.
+
+## 10. Configure Spring Boot monitoring
+
+The project exposes Prometheus metrics through:
+
+```text
+/actuator/prometheus
+```
+
+The Kubernetes ServiceMonitor manifest is located at:
+
+```text
+k8s/servicemonitor.yaml
+```
+
+Apply it:
 
 ```bash
 kubectl apply -f k8s/servicemonitor.yaml
 ```
 
-If Prometheus does not discover it, inspect the chart's ServiceMonitor selector and adjust `metadata.labels.release` to match your Helm release configuration.
+This requires Prometheus Operator, which is included in the kube-prometheus-stack Helm chart.
 
-## 11. Demonstrate a code change and redeploy
+If Prometheus does not discover the ServiceMonitor, check its labels and the Prometheus ServiceMonitor selector configuration.
 
-Edit the response text in `HelloController.java`, then:
+## 11. Demonstrate code change and automatic deployment
+
+Edit:
+
+```text
+src/main/java/com/training/demo/HelloController.java
+```
+
+Change the application response.
+
+Push the changes:
 
 ```bash
 git add .
-git commit -m "Update demo API response"
+
+git commit -m "Update Spring Boot application"
+
 git push origin main
 ```
 
-Trigger the Jenkins job (or configure a GitHub webhook / Poll SCM). Confirm the new image tag and rollout:
+Trigger Jenkins using a GitHub webhook or Poll SCM.
+
+Verify:
 
 ```bash
 kubectl describe deployment springboot-app -n demo
+
 kubectl get pods -n demo
+
 curl http://EC2_PUBLIC_IP:30080/api/hello
 ```
 
 ## Troubleshooting
 
-| Symptom | Checks |
+| Problem | What to check |
 |---|---|
-| `mvn: command not found` | Install Maven or configure Maven tool in Jenkins |
-| Docker permission denied | Verify Jenkins user Docker access and restart Jenkins session |
-| Docker Hub denied | Check `dockerhub-creds`, username and access token |
-| `ImagePullBackOff` | Check image name, tag, repository visibility and pull secret if private |
-| `kubectl` permission denied | Check Jenkins user's kubeconfig and RBAC |
-| NodePort not reachable | Check Service, Pod readiness, EC2 security group TCP 30080 and host firewall |
-| Pods pending / OOMKilled | Check available RAM/CPU and resource requests/limits |
-| ServiceMonitor not found | Confirm Prometheus Operator CRDs and selector labels |
+| Maven command not found | Install Maven or configure it in Jenkins |
+| Docker permission denied | Check Jenkins user Docker permissions |
+| Docker Hub authentication failed | Check Jenkins credentials and access token |
+| ImagePullBackOff | Check Docker image name, tag and repository visibility |
+| kubectl permission denied | Check kubeconfig and Kubernetes RBAC |
+| NodePort not reachable | Check Service, Pod readiness, security group and firewall |
+| Pods Pending | Check available cluster CPU and memory |
+| Pods OOMKilled | Review memory requests and limits |
+| ServiceMonitor not discovered | Check Prometheus Operator and selector labels |
 
 ## Cleanup
 
+Delete the application:
+
 ```bash
 kubectl delete namespace demo
+```
+
+Remove the monitoring stack:
+
+```bash
 helm uninstall monitoring -n monitoring
 ```
 
-If this EC2 instance is dedicated to the lab and you no longer need K3s, uninstall it using the K3s uninstall script provided by K3s. Stop or terminate EC2 when finished to avoid ongoing charges.
+Delete the monitoring namespace if it is no longer required:
 
-## Learning outcomes
+```bash
+kubectl delete namespace monitoring
+```
 
-Students should be able to explain and demonstrate Git-based source control, Jenkins CI/CD, Maven build and test, Docker image lifecycle, Kubernetes Deployments and Services, health probes, self-healing, Prometheus metrics and Grafana dashboards.
+Stop or terminate unused AWS resources to avoid ongoing charges.
+
+**Final project:** Deploy a Spring Boot application on Kubernetes using a Jenkins CI/CD pipeline and monitor it with Prometheus and Grafana.
