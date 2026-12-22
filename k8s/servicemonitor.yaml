@@ -1,0 +1,19 @@
+# Optional: apply only when Prometheus Operator / kube-prometheus-stack is installed.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: springboot-servicemonitor
+  namespace: demo
+  labels:
+    release: monitoring
+spec:
+  namespaceSelector:
+    matchNames:
+      - demo
+  selector:
+    matchLabels:
+      app: springboot-app
+  endpoints:
+    - port: http
+      path: /actuator/prometheus
+      interval: 15s

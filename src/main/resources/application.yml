@@ -1,0 +1,21 @@
+server:
+  port: 8080
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: springboot-k8s-demo
+spring:
+  application:
+    name: springboot-k8s-demo
+info:
+  app:
+    name: Spring Boot Kubernetes Demo
+    version: 1.0.0
